@@ -4,7 +4,7 @@
 ![Apache Kafka](https://img.shields.io/badge/Apache%20Kafka-3.7.0-231F20?logo=apachekafka&logoColor=white)
 ![KRaft](https://img.shields.io/badge/Mode-KRaft%20(no%20ZooKeeper)-orange)
 ![MySQL](https://img.shields.io/badge/MySQL-8-4479A1?logo=mysql&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-8%20passing-brightgreen)
+[![CI](https://github.com/SaBuMa/toll-traffic-streaming-kafka/actions/workflows/ci.yml/badge.svg)](https://github.com/SaBuMa/toll-traffic-streaming-kafka/actions/workflows/ci.yml)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 A **real-time streaming data pipeline** that ingests simulated vehicle events from national highway
