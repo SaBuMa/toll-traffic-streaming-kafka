@@ -8,6 +8,7 @@ on:
 
 jobs:
   test:
+    name: Unit tests
     runs-on: ubuntu-latest
 
     steps:
@@ -23,3 +24,72 @@ jobs:
       # Kafka, no MySQL and no pip install
       - name: Run the transform tests
         run: python -m unittest discover -s tests -v
+
+  end-to-end:
+    name: Full pipeline on real Kafka and MySQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping --host=127.0.0.1 --user=root --password=ci_password"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17 (required by Kafka)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the Python drivers
+        run: pip install -r requirements.txt
+
+      - name: Start Kafka in the background
+        run: nohup ./scripts/setup_kafka.sh > kafka.log 2>&1 &
+
+      - name: Create the topic (retries while Kafka downloads and starts)
+        run: |
+          for attempt in $(seq 60); do
+            ./scripts/create_topic.sh && exit 0
+            sleep 5
+          done
+          exit 1
+
+      - name: Create the database and table (twice, to prove it is safe)
+        run: |
+          for run in 1 2; do
+            docker exec -i ${{ job.services.mysql.id }} \
+              mysql --user=root --password=ci_password < sql/01_create_schema.sql
+          done
+
+      - name: Run the pipeline and compare MySQL with the events sent
+        run: |
+          sed "s/your_password_here/ci_password/" .env.example > .env
+          set -a; source .env; set +a
+          python tests/end_to_end.py
+
+      - name: Run the analysis queries
+        run: |
+          docker exec -i ${{ job.services.mysql.id }} \
+            mysql --user=root --password=ci_password --table < sql/02_analysis_queries.sql
+
+      - name: Show the Kafka log if something failed
+        if: failure()
+        run: tail -n 100 kafka.log

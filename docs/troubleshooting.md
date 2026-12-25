@@ -45,9 +45,20 @@ KRaft storage was formatted in an earlier run. Either skip the format step, or u
   it resumes from its bookmark. To replay from the start, use a new group:
   `KAFKA_GROUP_ID=replay-1 python3 src/enhanced/consumer.py`
 
+### Kafka doesn't start
+Check `java -version`. Kafka 3.7 is made for Java 17 or 21; much newer versions may not work.
+On Ubuntu or WSL: `sudo apt install openjdk-17-jre-headless`, then choose it with
+`sudo update-alternatives --config java`.
+
+### `Unknown MySQL server host 'mysql'`
+`mysql` is the name of the database server inside the Skills Network lab. On your own computer,
+use `MYSQL_HOST=127.0.0.1` in `.env` and load the file again (`set -a; source .env; set +a`).
+
 ### `Access denied for user 'root'`
-The MySQL password in the Skills Network lab changes **every session**.
-Copy the new one from the *Connection Information* tab into `.env`.
+- **On your computer:** the password in `.env` must be the one MySQL was created with. If you changed
+  it later, remove the container (`docker rm -f toll-mysql`) and create it again.
+- **In the Skills Network lab:** the password changes **every session**. Copy the new one from the
+  *Connection Information* tab into `.env`.
 
 ### Course reader: `NameError: name 'connection' is not defined`
 A bug in the original `streaming-data-reader.py`: when the connection fails, the `except`

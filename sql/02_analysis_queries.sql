@@ -1,7 +1,8 @@
 -- ============================================================
 -- Analysis queries: turning the stream into congestion insights
--- Run inside the mysql CLI after:  USE tolldata;
 -- ============================================================
+
+USE tolldata;
 
 -- 0. Lab verification: first 10 rows
 SELECT * FROM livetolldata LIMIT 10;
