@@ -72,7 +72,7 @@ New to Kafka? See **[docs/kafka-concepts.md](docs/kafka-concepts.md)**: the whol
 | **Python 3** + `kafka-python` | Producer (simulator) and consumer (ETL) |
 | **MySQL 8** + `mysql-connector-python` | Target database |
 | **Bash** | Broker setup and topic creation scripts |
-| **unittest** | Tests for the transform logic |
+| **unittest** + **GitHub Actions** | Unit tests and an end-to-end test on every push |
 
 ---
 
@@ -95,7 +95,9 @@ toll-traffic-streaming-kafka/
 │   ├── setup_kafka.sh               # download + KRaft format + start broker
 │   └── create_topic.sh              # idempotent topic creation
 ├── tests/
-│   └── test_transform.py            # 8 unit tests, no Kafka/MySQL needed
+│   ├── test_transform.py            # 8 unit tests, no Kafka/MySQL needed
+│   └── end_to_end.py                # full pipeline on real Kafka and MySQL
+├── .github/workflows/ci.yml         # both kinds of test
 ├── docs/
 │   ├── kafka-concepts.md            # post office analogy + diagrams
 │   └── troubleshooting.md
@@ -121,57 +123,81 @@ toll-traffic-streaming-kafka/
 | Inserts | 1 INSERT + 1 COMMIT per message | **Micro-batches** with `executemany()` |
 | Bad messages | Crash the consumer | **Logged and skipped** |
 | Shutdown | Ctrl+C traceback | **Graceful** (flush / close) |
-| Tests | — | **8 unit tests** |
+| Tests | — | **8 unit tests + end-to-end test** |
 | Live run (Kafka 3.7 + MySQL) | ✅ | ✅ |
 
 ---
 
 ## 🚀 How to Run
 
-> Tested in the IBM Skills Network Cloud IDE (Theia). The lab environment is not persistent,
-> so the scripts make it quick to rebuild.
+You need **Java 17 or 21**, **Python 3.10+** and **Docker** (used only for MySQL). On Ubuntu or WSL,
+Java is `sudo apt install openjdk-17-jre-headless`.
+
+> In the IBM Skills Network lab, where the project was first built, MySQL is already there:
+> skip step 4, set `MYSQL_HOST=mysql` in step 3, and load the schema with
+> `mysql --host=mysql --user=root -p < sql/01_create_schema.sql`.
 
 **1. Start Kafka** (terminal 1, leave it open)
 ```bash
+git clone https://github.com/SaBuMa/toll-traffic-streaming-kafka.git
+cd toll-traffic-streaming-kafka
 ./scripts/setup_kafka.sh
 ```
+The first run downloads Kafka. It's ready when the log says `Kafka Server started`.
 
-**2. Create the topic** (terminal 2)
+**2. Create the topic** (terminal 2, in the same folder)
 ```bash
 ./scripts/create_topic.sh
 # Created topic toll.
 ```
 
-**3. Create the database and table**
+**3. Install the Python drivers and create your settings**
 ```bash
-mysql --host=mysql --port=3306 --user=root -p < sql/01_create_schema.sql
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env                 # then edit MYSQL_PASSWORD
+set -a; source .env; set +a
 ```
 
-**4. Install the Python drivers**
+**4. Start MySQL and create the table**
 ```bash
-pip3 install -r requirements.txt
+docker run -d --name toll-mysql -e MYSQL_ROOT_PASSWORD="$MYSQL_PASSWORD" \
+    -p 127.0.0.1:3306:3306 mysql:8.0
+# wait about 30 seconds for MySQL to start, then:
+docker exec -i toll-mysql mysql -uroot -p"$MYSQL_PASSWORD" < sql/01_create_schema.sql
 ```
 
-**5a. Run the course version**
+**5. Start the consumer** (terminal 2)
 ```bash
-# set PASSWORD in src/submission/streaming-data-reader.py first
+python3 src/enhanced/consumer.py
+```
+
+**6. Send events** (terminal 3, in the same folder)
+```bash
+source .venv/bin/activate
+python3 src/enhanced/producer.py --count 500 --max-delay 1
+```
+
+**7. Look at the results** (terminal 3)
+```bash
+set -a; source .env; set +a
+docker exec -i toll-mysql mysql -uroot -p"$MYSQL_PASSWORD" --table < sql/02_analysis_queries.sql
+```
+
+Press Ctrl+C to stop the consumer and Kafka. `docker rm -f toll-mysql` removes the database.
+
+<details>
+<summary>Running the course version instead (IBM lab only)</summary>
+
+It has the lab's database host written in the code. Set `PASSWORD` in
+`src/submission/streaming-data-reader.py` first, and don't commit it.
+
+```bash
 python3 src/submission/streaming-data-reader.py   # terminal 2
 python3 src/submission/toll_traffic_generator.py  # terminal 3
 ```
-
-**5b. Or run the enhanced version**
-```bash
-cp .env.example .env            # then edit MYSQL_PASSWORD
-set -a; source .env; set +a
-python3 src/enhanced/consumer.py                       # terminal 2
-python3 src/enhanced/producer.py --count 500 --max-delay 1   # terminal 3
-```
-
-**6. Verify**
-```sql
-USE tolldata;
-SELECT * FROM livetolldata LIMIT 10;
-```
+</details>
 
 ---
 
@@ -230,15 +256,33 @@ Group-join retries on a fresh broker and replay duplicates are explained in
 
 ## 🧪 Testing
 
-The transform logic lives in `transform.py` with no Kafka or MySQL imports, so it can be tested anywhere:
+GitHub Actions runs two kinds of test on every push to `main` and every pull request:
+
+**Unit tests.** The transform logic lives in `transform.py` with no Kafka or MySQL imports, so it can be tested anywhere:
 
 ```bash
 python3 -m unittest discover -s tests -v
 # Ran 8 tests ... OK
 ```
 
-Covered: valid messages, `ctime`'s double space before single-digit days, whitespace,
+They cover valid messages, `ctime`'s double space before single-digit days, whitespace,
 wrong field count, bad timestamps, unknown vehicle types, non-numeric ids and invalid UTF-8.
+
+**End-to-end test.** The whole pipeline runs on a real Kafka broker and a real MySQL database, following the steps above:
+
+```
+send 200 events ─► consume ─► stop the consumer ─► send 50 more ─► consume again
+                      │                                               │
+          MySQL = the 200 events sent                    MySQL = the 250 events sent
+```
+
+After each round, the new rows in MySQL must be exactly the events that were sent: none lost, none
+duplicated, none changed. To run it yourself, with Kafka and MySQL running and `.env` loaded
+(it adds 250 simulated rows to the table):
+
+```bash
+python3 tests/end_to_end.py
+```
 
 ---
 
